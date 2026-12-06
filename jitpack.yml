@@ -1,0 +1,4 @@
+jdk:
+  - openjdk17
+install:
+  - ./gradlew :editor:publishToMavenLocal -Pgroup=com.github.Adelodunpeter25 -Pversion=$VERSION -xtest -xlint

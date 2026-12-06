@@ -96,7 +96,7 @@ subprojects {
         configure<MavenPublishBaseExtension> {
             pomFromGradleProperties()
             publishToMavenCentral()
-            signAllPublications()
+            // signAllPublications()
             if ("editor-bom" != this@subprojects.name) {
                 configure(
                     AndroidSingleVariantLibrary(
