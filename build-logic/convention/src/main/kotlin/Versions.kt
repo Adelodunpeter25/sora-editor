@@ -41,8 +41,8 @@ object Versions {
 
     // Platform & Tool versions
     const val buildToolsVersion = "37.0.0"
-    const val compileSdkVersion = 37
+    const val compileSdkVersion = 36
     const val minSdkVersion = 23
     const val minSdkVersionHighApi = 26
-    const val targetSdkVersion = 37
+    const val targetSdkVersion = 36
 }
