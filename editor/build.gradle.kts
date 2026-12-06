@@ -54,6 +54,7 @@ android {
 dependencies {
     api(libs.androidx.annotation)
     implementation(libs.androidx.collection)
+    api(libs.androidx.core.ktx)
     implementation(libs.kotlin.stdlib)
     testImplementation(libs.junit)
     testImplementation(libs.tests.google.truth)

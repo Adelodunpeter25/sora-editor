@@ -36,6 +36,7 @@ import android.view.ScaleGestureDetector;
 import android.view.ViewConfiguration;
 
 import androidx.annotation.NonNull;
+import androidx.core.view.ViewCompat;
 import androidx.annotation.Nullable;
 
 import io.github.rosemoe.sora.annotations.UnsupportedUserUsage;
@@ -102,6 +103,8 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
     private long timeLastSetSelection = 0;
     private boolean holdingScrollbarVertical = false;
     private boolean holdingScrollbarHorizontal = false;
+    private final int[] scrollConsumed = new int[2];
+    private final int[] scrollOffset = new int[2];
     private float thumbDownY = 0;
     private float thumbDownX = 0;
     private SelectionHandle leftHandle;
@@ -434,6 +437,8 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
         motionX = e.getX();
         switch (e.getAction()) {
             case MotionEvent.ACTION_DOWN: {
+                editor.stopNestedScroll(ViewCompat.TYPE_NON_TOUCH);
+                editor.startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL | ViewCompat.SCROLL_AXIS_HORIZONTAL, ViewCompat.TYPE_TOUCH);
                 finishDragSelect();
                 thumbDownY = e.getY();
                 thumbDownX = e.getX();
@@ -510,6 +515,7 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
+                editor.stopNestedScroll(ViewCompat.TYPE_TOUCH);
                 if (holdingScrollbarVertical || holdingScrollbarHorizontal) {
                     holdingScrollbarVertical = holdingScrollbarHorizontal = false;
                     timeLastScroll = System.currentTimeMillis();
@@ -811,12 +817,22 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
     }
 
     public void scrollBy(float distanceX, float distanceY, boolean smooth) {
-        int endX = scroller.getCurrX() + (int) distanceX;
-        int endY = scroller.getCurrY() + (int) distanceY;
-        endX = Math.max(endX, 0);
-        endY = Math.max(endY, 0);
-        endY = Math.min(endY, editor.getScrollMaxY());
-        endX = Math.min(endX, editor.getScrollMaxX());
+        int dx = (int) distanceX;
+        int dy = (int) distanceY;
+        scrollConsumed[0] = 0;
+        scrollConsumed[1] = 0;
+        if (editor.dispatchNestedPreScroll(dx, dy, scrollConsumed, scrollOffset, ViewCompat.TYPE_TOUCH)) {
+            dx -= scrollConsumed[0];
+            dy -= scrollConsumed[1];
+        }
+        int startX = scroller.getCurrX();
+        int startY = scroller.getCurrY();
+        int endX = Math.max(0, Math.min(startX + dx, editor.getScrollMaxX()));
+        int endY = Math.max(0, Math.min(startY + dy, editor.getScrollMaxY()));
+        int consumedX = endX - startX;
+        int consumedY = endY - startY;
+        int unconsumedX = dx - consumedX;
+        int unconsumedY = dy - consumedY;
         editor.dispatchEvent(new ScrollEvent(editor, scroller.getCurrX(),
                 scroller.getCurrY(), endX, endY, ScrollEvent.CAUSE_USER_DRAG));
         if (smooth) {
@@ -933,12 +949,18 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
                 distanceX = 0;
             }
         }
-        int endX = scroller.getCurrX() + (int) distanceX;
-        int endY = scroller.getCurrY() + (int) distanceY;
-        endX = Math.max(endX, 0);
-        endY = Math.max(endY, 0);
-        endY = Math.min(endY, editor.getScrollMaxY());
-        endX = Math.min(endX, editor.getScrollMaxX());
+        int dx = (int) distanceX;
+        int dy = (int) distanceY;
+        scrollConsumed[0] = 0;
+        scrollConsumed[1] = 0;
+        if (editor.dispatchNestedPreScroll(dx, dy, scrollConsumed, scrollOffset, ViewCompat.TYPE_TOUCH)) {
+            dx -= scrollConsumed[0];
+            dy -= scrollConsumed[1];
+        }
+        int startX = scroller.getCurrX();
+        int startY = scroller.getCurrY();
+        int endX = Math.max(0, Math.min(startX + dx, editor.getScrollMaxX()));
+        int endY = Math.max(0, Math.min(startY + dy, editor.getScrollMaxY()));
         boolean notifyY = true;
         boolean notifyX = true;
         if (!editor.getVerticalEdgeEffect().isFinished()) {
@@ -975,24 +997,33 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
             }
             notifyX = false;
         }
-        scroller.startScroll(scroller.getCurrX(),
-                scroller.getCurrY(),
-                endX - scroller.getCurrX(),
-                endY - scroller.getCurrY(), 0);
+        int consumedX = endX - startX;
+        int consumedY = endY - startY;
+        int unconsumedX = dx - consumedX;
+        int unconsumedY = dy - consumedY;
+        scroller.startScroll(startX,
+                startY,
+                consumedX,
+                consumedY, 0);
+        scrollConsumed[0] = 0;
+        scrollConsumed[1] = 0;
+        editor.dispatchNestedScroll(consumedX, consumedY, unconsumedX, unconsumedY, scrollOffset, ViewCompat.TYPE_TOUCH, scrollConsumed);
+        int remainingX = unconsumedX - scrollConsumed[0];
+        int remainingY = unconsumedY - scrollConsumed[1];
         final float minOverPull = 2f;
-        if (notifyY && scroller.getCurrY() + distanceY < -minOverPull) {
+        if (notifyY && remainingY < -minOverPull && startY + remainingY < -minOverPull) {
             editor.getVerticalEdgeEffect().onPull(-distanceY / editor.getMeasuredHeight(), Math.max(0, Math.min(1, e2.getX() / editor.getWidth())));
             glowTopOrBottom = false;
         }
-        if (notifyY && scroller.getCurrY() + distanceY > editor.getScrollMaxY() + minOverPull) {
+        if (notifyY && remainingY > minOverPull && startY + remainingY > editor.getScrollMaxY() + minOverPull) {
             editor.getVerticalEdgeEffect().onPull(distanceY / editor.getMeasuredHeight(), Math.max(0, Math.min(1, e2.getX() / editor.getWidth())));
             glowTopOrBottom = true;
         }
-        if (notifyX && scroller.getCurrX() + distanceX < -minOverPull) {
+        if (notifyX && remainingX < -minOverPull && startX + remainingX < -minOverPull) {
             editor.getHorizontalEdgeEffect().onPull(-distanceX / editor.getMeasuredWidth(), Math.max(0, Math.min(1, e2.getY() / editor.getHeight())));
             glowLeftOrRight = false;
         }
-        if (notifyX && scroller.getCurrX() + distanceX > editor.getScrollMaxX() + minOverPull) {
+        if (notifyX && remainingX > minOverPull && startX + remainingX > editor.getScrollMaxX() + minOverPull) {
             editor.getHorizontalEdgeEffect().onPull(distanceX / editor.getMeasuredWidth(), Math.max(0, Math.min(1, e2.getY() / editor.getHeight())));
             glowLeftOrRight = true;
         }
@@ -1014,6 +1045,16 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
         if (!editor.getProps().scrollFling) {
             return false;
         }
+        if (editor.dispatchNestedPreFling(-velocityX, -velocityY)) {
+            return true;
+        }
+        boolean canScroll = (editor.getScrollMaxY() > 0 && Math.abs(velocityY) > 0)
+                || (editor.getScrollMaxX() > 0 && Math.abs(velocityX) > 0);
+        editor.dispatchNestedFling(-velocityX, -velocityY, canScroll);
+        if (!canScroll) {
+            return false;
+        }
+        editor.startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL | ViewCompat.SCROLL_AXIS_HORIZONTAL, ViewCompat.TYPE_NON_TOUCH);
         // If we do not finish it here, it can produce a high speed and cause the final scroll range to be broken, even a NaN for velocity
         scroller.forceFinished(true);
         scroller.fling(scroller.getCurrX(),
