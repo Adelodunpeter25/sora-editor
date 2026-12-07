@@ -438,6 +438,9 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
         switch (e.getAction()) {
             case MotionEvent.ACTION_DOWN: {
                 editor.stopNestedScroll(ViewCompat.TYPE_NON_TOUCH);
+                if (editor.getParent() != null) {
+                    editor.getParent().requestDisallowInterceptTouchEvent(true);
+                }
                 editor.startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL | ViewCompat.SCROLL_AXIS_HORIZONTAL, ViewCompat.TYPE_TOUCH);
                 finishDragSelect();
                 thumbDownY = e.getY();
@@ -515,6 +518,9 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
+                if (editor.getParent() != null) {
+                    editor.getParent().requestDisallowInterceptTouchEvent(false);
+                }
                 editor.stopNestedScroll(ViewCompat.TYPE_TOUCH);
                 if (holdingScrollbarVertical || holdingScrollbarHorizontal) {
                     holdingScrollbarVertical = holdingScrollbarHorizontal = false;
@@ -1075,7 +1081,7 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
         editor.dispatchEvent(new ScrollEvent(editor, scroller.getCurrX(),
                 scroller.getCurrY(), scroller.getFinalX(), scroller.getFinalY(), ScrollEvent.CAUSE_USER_FLING));
         editor.postInvalidateOnAnimation();
-        return false;
+        return true;
     }
 
     @Override
