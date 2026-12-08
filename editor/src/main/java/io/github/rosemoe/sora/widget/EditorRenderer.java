@@ -53,7 +53,6 @@ import androidx.collection.MutableLongLongMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
 
 import io.github.rosemoe.sora.R;
 import io.github.rosemoe.sora.annotations.UnsupportedUserUsage;
@@ -62,6 +61,7 @@ import io.github.rosemoe.sora.graphics.BufferedDrawPoints;
 import io.github.rosemoe.sora.graphics.GraphicsCompat;
 import io.github.rosemoe.sora.graphics.Paint;
 import io.github.rosemoe.sora.graphics.TextRow;
+import io.github.rosemoe.sora.graphics.TextRowPool;
 import io.github.rosemoe.sora.graphics.TextRowParams;
 import io.github.rosemoe.sora.lang.completion.snippet.SnippetItem;
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion;
@@ -118,6 +118,7 @@ public class EditorRenderer {
     private final RectF horizontalScrollBarRect;
     private final LongArrayList postDrawLineNumbers = new LongArrayList();
     private final MutableIntList postDrawCurrentLines = new MutableIntList();
+    private final List<DrawCursorTask> postDrawCursor = new ArrayList<>(3);
     private final LongArrayList matchedPositions = new LongArrayList();
     private final MutableLongLongMap highlightPositions = new MutableLongLongMap();
     private final SparseArray<ContentLine> preloadedLines = new SparseArray<>();
@@ -382,6 +383,15 @@ public class EditorRenderer {
         }
     }
 
+    /**
+     * Borrow a configured TextRow from the pool. The caller must call
+     * {@link TextRowPool#recycle(TextRow)} when finished.
+     */
+    @UnsupportedUserUsage
+    public TextRow obtainTextRow(int rowIndex) {
+        return createTextRow(rowIndex);
+    }
+
     @UnsupportedUserUsage
     public TextRow createTextRow(int rowIndex) {
         var styles = editor.getStyles();
@@ -390,7 +400,7 @@ public class EditorRenderer {
         spanReader = spanReader == null ? EmptyReader.getInstance() : spanReader;
         var row = editor.getLayout().getRowAt(rowIndex);
         var line = content.getLine(row.lineIndex);
-        TextRow tr = new TextRow();
+        TextRow tr = TextRowPool.obtain();
         var cache = editor.getRenderContext().getCache().queryMeasureCache(row.lineIndex);
         var widths = cache != null && cache.getUpdateTimestamp() >= displayTimestamp ? cache.getWidths() : null;
         widths = widths != null && widths.getSize() > line.length() ? widths : null;
@@ -417,7 +427,7 @@ public class EditorRenderer {
         if (spans == null || spans.getSpanCount() <= 0) {
             spans = EmptyReader.getInstance();
         }
-        TextRow tr = new TextRow();
+        TextRow tr = TextRowPool.obtain();
         var inlayHints = editor.getInlayHints();
         List<InlayHint> lineInlays = inlayHints == null ? Collections.emptyList() : inlayHints.getForLine(line);
         var cache = editor.getRenderContext().getCache().queryMeasureCache(line);
@@ -437,7 +447,13 @@ public class EditorRenderer {
             }
             canvas.restore();
         }
-        return canvas == null ? tr.computeRowWidth() : 0f;
+        if (canvas == null) {
+            float width = tr.computeRowWidth();
+            TextRowPool.recycle(tr);
+            return width;
+        }
+        TextRowPool.recycle(tr);
+        return 0f;
     }
 
     public boolean hasSideHintIcons() {
@@ -514,7 +530,7 @@ public class EditorRenderer {
         postDrawLineNumbers.clear();
         var postDrawCurrentLines = this.postDrawCurrentLines;
         postDrawCurrentLines.clear();
-        List<DrawCursorTask> postDrawCursor = new ArrayList<>(3);
+        postDrawCursor.clear();
         MutableInt firstLn = editor.isFirstLineNumberAlwaysVisible() && editor.isWordwrap() ? new MutableInt(-1) : null;
 
         canvas.save();
@@ -1323,7 +1339,7 @@ public class EditorRenderer {
 
             // Draw matched text background
             if (matchedPositions.size() > 0) {
-                var tr = createTextRow(row);
+                var tr = obtainTextRow(row);
                 for (int i = 0; i < matchedPositions.size(); i++) {
                     var position = matchedPositions.get(i);
                     var start = IntPair.getFirst(position);
@@ -1332,12 +1348,13 @@ public class EditorRenderer {
                             rowInf.endColumn, editor.getColorScheme().getColor(EditorColorScheme.MATCHED_TEXT_BACKGROUND),
                             editor.getColorScheme().getColor(EditorColorScheme.MATCHED_TEXT_BORDER));
                 }
+                TextRowPool.recycle(tr);
             }
 
             // Draw highlight text background
             if (highlightPositions.getSize() > 0) {
                 int finalRow = row;
-                var tr = createTextRow(row);
+                var tr = obtainTextRow(row);
                 highlightPositions.forEach((position, colorPair) -> {
                     var start = IntPair.getFirst(position);
                     var end = IntPair.getSecond(position);
@@ -1345,6 +1362,7 @@ public class EditorRenderer {
                             rowInf.endColumn, IntPair.getFirst(colorPair), IntPair.getSecond(colorPair));
                     return null;
                 });
+                TextRowPool.recycle(tr);
             }
 
             // Draw selected text background
@@ -1475,7 +1493,7 @@ public class EditorRenderer {
                     Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
                     || (rowInf.endColumn - rowInf.startColumn > 128 && !editor.getProps().cacheRenderNodeForLongLines) /* Save memory */) {
                 // Draw without hardware acceleration
-                TextRow tr = new TextRow();
+                TextRow tr = TextRowPool.obtain();
                 setTextRow(tr, line, lineBuf, rowInf.startColumn, rowInf.endColumn, SpansUtils.getSpansOnLine(reader, line), rowInf.inlayHints, getLineDirections(line), lineCache);
                 applySelectedTextRange(tr, line, lineBuf);
 
@@ -1490,6 +1508,8 @@ public class EditorRenderer {
                 float endOffset = beginOffset + editor.getWidth();
                 var result = tr.draw(canvas, beginOffset, endOffset);
                 canvas.restore();
+
+                TextRowPool.recycle(tr);
 
                 var exhausted = IntPair.getFirst(result) == 1;
                 paintingOffset += IntPair.getSecondAsFloat(result);
@@ -1513,7 +1533,7 @@ public class EditorRenderer {
 
             // Draw non-printable characters
             if (circleRadius != 0f && (leadingWhitespaceEnd != columnCount || (nonPrintableFlags & CodeEditor.FLAG_DRAW_WHITESPACE_FOR_EMPTY_LINE) != 0)) {
-                TextRow tr = new TextRow();
+                TextRow tr = TextRowPool.obtain();
                 setTextRow(tr, line, lineBuf, rowInf.startColumn, rowInf.endColumn, SpansUtils.getSpansOnLine(reader, line), rowInf.inlayHints, getLineDirections(line), lineCache);
                 canvas.save();
                 canvas.translate(paintingOffset, editor.getRowTopOfText(row) - editor.getOffsetY());
@@ -1562,6 +1582,7 @@ public class EditorRenderer {
                         });
                 canvas.restore();
                 bufferedDrawPoints.setOffsets(0, 0);
+                TextRowPool.recycle(tr);
             }
 
             // Draw composing text underline
@@ -1572,7 +1593,7 @@ public class EditorRenderer {
                 int paintEnd = Math.min(Math.max(composingEnd, rowInf.startColumn), rowInf.endColumn);
 
                 if (paintStart < paintEnd) {
-                    TextRow tr = new TextRow();
+                    TextRow tr = TextRowPool.obtain();
                     setTextRow(tr, line, lineBuf, rowInf.startColumn, rowInf.endColumn, SpansUtils.getSpansOnLine(reader, line), rowInf.inlayHints, content.getLineDirections(line), lineCache);
                     tmpRect.top = editor.getRowBottom(row) - editor.getOffsetY();
                     tmpRect.bottom = tmpRect.top + editor.getRowHeight() * 0.06f;
@@ -1584,6 +1605,7 @@ public class EditorRenderer {
                             drawColor(canvas, editor.getColorScheme().getColor(EditorColorScheme.UNDERLINE), tmpRect);
                         return tmpRect.right < editor.getWidth();
                     });
+                    TextRowPool.recycle(tr);
                 }
             }
 
@@ -1754,7 +1776,7 @@ public class EditorRenderer {
                 int visEndRow = Math.min(lastVisRow, endRow);
                 for (int i = visStartRow; i <= visEndRow; i++) {
                     var row = editor.getLayout().getRowAt(i);
-                    var tr = createTextRow(i);
+                    var tr = obtainTextRow(i);
                     int startColumn = i == startRow ? start.column : row.startColumn;
                     int endColumn = i == endRow ? end.column : row.endColumn;
                     float finalOffset;
@@ -1776,6 +1798,7 @@ public class EditorRenderer {
                             return finalOffset + right < editor.getWidth();
                         });
                     }
+                    TextRowPool.recycle(tr);
                 }
             }
         }
@@ -1903,8 +1926,10 @@ public class EditorRenderer {
                 offset += getMiniGraphWidth();
             }
             float finalOffset = offset;
+            boolean borrowed = false;
             if (tr == null) {
-                tr = createTextRow(row);
+                tr = obtainTextRow(row);
+                borrowed = true;
             }
             var width = editor.getWidth();
             tr.iterateBackgroundRegions(highlightStart, highlightEnd, false, false, (left, right) -> {
@@ -1916,6 +1941,9 @@ public class EditorRenderer {
                 drawRowBackgroundRectWithBorder(canvas, tmpRect, color, borderColor);
                 return true;
             });
+            if (borrowed) {
+                TextRowPool.recycle(tr);
+            }
         }
     }
 
@@ -2058,9 +2086,23 @@ public class EditorRenderer {
             if (CodeEditor.hasVisibleRegion(block.startLine, block.endLine, first, last)) {
                 try {
                     var lineContent = getLine(block.endLine);
-                    float offsetEnd = indentMode ? paintGeneral.getSpaceWidth() * block.endColumn : createTextRow(block.endLine).getCursorOffsetForIndex(Math.min(block.endColumn, lineContent.length()));
+                    float offsetEnd;
+                    if (indentMode) {
+                        offsetEnd = paintGeneral.getSpaceWidth() * block.endColumn;
+                    } else {
+                        var blockRow = obtainTextRow(block.endLine);
+                        offsetEnd = blockRow.getCursorOffsetForIndex(Math.min(block.endColumn, lineContent.length()));
+                        TextRowPool.recycle(blockRow);
+                    }
                     lineContent = getLine(block.startLine);
-                    float offsetStart = indentMode ? paintGeneral.getSpaceWidth() * block.startColumn : createTextRow(block.startLine).getCursorOffsetForIndex(Math.min(block.startColumn, lineContent.length()));
+                    float offsetStart;
+                    if (indentMode) {
+                        offsetStart = paintGeneral.getSpaceWidth() * block.startColumn;
+                    } else {
+                        var blockRow = obtainTextRow(block.startLine);
+                        offsetStart = blockRow.getCursorOffsetForIndex(Math.min(block.startColumn, lineContent.length()));
+                        TextRowPool.recycle(blockRow);
+                    }
                     float offset = Math.min(offsetEnd, offsetStart);
                     float centerX = offset + offsetX;
                     tmpRect.top = Math.max(0, editor.getRowBottom(block.startLine) - editor.getOffsetY());
@@ -2468,7 +2510,7 @@ public class EditorRenderer {
             }
             var startOnRow = (i == startRow ? posStart.column : row.startColumn);
             var endOnRow = (i == endRow ? posEnd.column : row.endColumn);
-            var tr = createTextRow(i);
+            var tr = obtainTextRow(i);
             float horizontalOffset = textOffset;
             if ((editor.getNonPrintablePaintingFlags() & CodeEditor.FLAG_DRAW_SOFT_WRAP) != 0 && !row.isLeadingRow) {
                 horizontalOffset += getMiniGraphWidth();
@@ -2484,6 +2526,7 @@ public class EditorRenderer {
                 tr.iterateDrawTextRegions(startOnRow, endOnRow, canvas, minHorizontalOffset, maxHorizontalOffset, true, patch);
             }
             canvas.restore();
+            TextRowPool.recycle(tr);
         }
     }
 
@@ -2550,15 +2593,23 @@ public class EditorRenderer {
                     forced = true;
                 }
                 var spans = editor.getSpansForLine(startLine);
-                var hash = Objects.hash(spans, line.length(), editor.getTabWidth(),
-                        paintGeneral.getFlags(), paintGeneral.getTextSize(), paintGeneral.getTextScaleX(),
-                        paintGeneral.getLetterSpacing(), paintGeneral.getFontFeatureSettings(), paintGeneral.getTypeface().hashCode());
+                // Manual hash: Objects.hash() allocates a varargs array on every measured line.
+                int hash = spans.hashCode();
+                hash = 31 * hash + line.length();
+                hash = 31 * hash + editor.getTabWidth();
+                hash = 31 * hash + paintGeneral.getFlags();
+                hash = 31 * hash + Float.floatToIntBits(paintGeneral.getTextSize());
+                hash = 31 * hash + Float.floatToIntBits(paintGeneral.getTextScaleX());
+                hash = 31 * hash + Float.floatToIntBits(paintGeneral.getLetterSpacing());
+                var features = paintGeneral.getFontFeatureSettings();
+                hash = 31 * hash + (features == null ? 0 : features.hashCode());
+                hash = 31 * hash + paintGeneral.getTypeface().hashCode();
                 if (context.getCache().getStyleHash(startLine) != hash || forced) {
                     context.getCache().setStyleHash(startLine, hash);
                     // Build cache here
                     var beginRowIndex = editor.layout.getRowIndexForPosition(text.getCharIndex(startLine, 0));
                     var itr = editor.layout.obtainRowIterator(beginRowIndex);
-                    var tr = new TextRow();
+                    var tr = TextRowPool.obtain();
                     var lineText = text.getLine(startLine);
                     var directions = text.getLineDirections(startLine);
                     int requiredSize = lineText.length() + 10;
@@ -2577,6 +2628,7 @@ public class EditorRenderer {
                     }
                     tr.setRange(0, lineText.length());
                     tr.buildMeasureCacheTailor(widths);
+                    TextRowPool.recycle(tr);
                     cache.setUpdateTimestamp(timestamp);
                 } else {
                     cache.setUpdateTimestamp(timestamp);
@@ -2591,7 +2643,10 @@ public class EditorRenderer {
     }
 
     protected float getRowWidth(int row) {
-        return createTextRow(row).computeRowWidth();
+        var tr = obtainTextRow(row);
+        float width = tr.computeRowWidth();
+        TextRowPool.recycle(tr);
+        return width;
     }
 
     // END Measure---------------------------------------

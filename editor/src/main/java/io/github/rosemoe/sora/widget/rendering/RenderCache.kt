@@ -52,13 +52,19 @@ class RenderCache {
         }
     }
 
-    fun queryMeasureCache(line: Int) =
-        cache.firstOrNull { it.line == line }.also {
-            if (it != null) {
-                cache.remove(it)
-                cache.add(it)
+    fun queryMeasureCache(line: Int): MeasureCacheItem? {
+        var index = -1
+        for (i in cache.indices) {
+            if (cache[i].line == line) {
+                index = i
+                break
             }
         }
+        if (index < 0) return null
+        val item = cache.removeAt(index)
+        cache.add(item)
+        return item
+    }
 
 
     fun getStyleHash(line: Int) = lines[line]
@@ -85,10 +91,14 @@ class RenderCache {
     fun updateForDeletion(startLine: Int, endLine: Int) {
         if (startLine != endLine) {
             lines.removeRange(startLine, endLine)
-            cache.removeAll { it.line in startLine..endLine }
-            cache.forEach {
-                if (it.line > endLine) {
-                    it.line -= endLine - startLine
+            val delta = endLine - startLine
+            val itr = cache.listIterator()
+            while (itr.hasNext()) {
+                val item = itr.next()
+                if (item.line in startLine..endLine) {
+                    itr.remove()
+                } else if (item.line > endLine) {
+                    item.line -= delta
                 }
             }
         }
@@ -102,7 +112,9 @@ class RenderCache {
                 lines.add(0)
             }
         }
-        lines.indices.forEach { lines[it] = 0 }
+        for (i in lines.indices) {
+            lines[i] = 0
+        }
         cache.clear()
     }
 

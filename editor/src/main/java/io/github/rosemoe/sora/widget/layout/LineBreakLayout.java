@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.rosemoe.sora.graphics.Paint;
+import io.github.rosemoe.sora.graphics.TextRow;
+import io.github.rosemoe.sora.graphics.TextRowPool;
 import io.github.rosemoe.sora.graphics.SingleCharacterWidths;
 import io.github.rosemoe.sora.lang.analysis.StyleUpdateRange;
 import io.github.rosemoe.sora.lang.styling.inlayHint.InlayHint;
@@ -260,8 +262,9 @@ public class LineBreakLayout extends AbstractLayout {
     public VisualLocation getVisualPositionForLayoutOffset(float offsetX, float offsetY) {
         int lineCount = text.getLineCount();
         int line = Math.min(lineCount - 1, Math.max((int) (offsetY / editor.getRowHeight()), 0));
-        var tr = editor.getRenderer().createTextRow(line);
+        var tr = editor.getRenderer().obtainTextRow(line);
         var pos = tr.getElementPositionForCursorOffset(offsetX);
+        TextRowPool.recycle(tr);
         return new VisualLocation(line, pos.textOffset, pos.element, pos.isInElementBounds);
     }
 
@@ -272,8 +275,9 @@ public class LineBreakLayout extends AbstractLayout {
             dest = new float[2];
         }
         dest[0] = editor.getRowBottom(line);
-        var tr = editor.getRenderer().createTextRow(line);
+        var tr = editor.getRenderer().obtainTextRow(line);
         dest[1] = tr.getCursorOffsetForIndex(column);
+        TextRowPool.recycle(tr);
         return dest;
     }
 

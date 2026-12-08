@@ -24,6 +24,7 @@
 package io.github.rosemoe.sora.lang.styling;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme;
@@ -60,6 +61,6 @@ public class EmptyReader implements Spans.Reader {
 
     @Override
     public List<Span> getSpansOnLine(int line) {
-        return new ArrayList<>(spans);
+        return Collections.unmodifiableList(spans);
     }
 }

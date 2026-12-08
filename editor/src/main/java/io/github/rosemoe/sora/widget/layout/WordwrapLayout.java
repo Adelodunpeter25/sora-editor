@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.rosemoe.sora.graphics.Paint;
 import io.github.rosemoe.sora.graphics.TextRow;
+import io.github.rosemoe.sora.graphics.TextRowPool;
 import io.github.rosemoe.sora.lang.analysis.StyleUpdateRange;
 import io.github.rosemoe.sora.lang.styling.Span;
 import io.github.rosemoe.sora.lang.styling.SpanFactory;
@@ -78,6 +79,28 @@ public class WordwrapLayout extends AbstractLayout {
      * Bumped on every text edit, so results of an async break that started before the edit are discarded
      */
     private final AtomicInteger editCount = new AtomicInteger(0);
+    /** Scratch paint shared between synchronous breakLine calls on the UI thread. */
+    private Paint scratchPaint;
+
+    private TextRow obtainAndConfigureRow(int rowIndex) {
+        return editor.getRenderer().obtainTextRow(rowIndex);
+    }
+
+    private Paint obtainScratchPaint() {
+        Paint p = scratchPaint;
+        if (p == null) {
+            p = new Paint(editor.isRenderFunctionCharacters());
+            p.onAttributeUpdate();
+        } else {
+            scratchPaint = null;
+        }
+        p.set(editor.getTextPaint());
+        return p;
+    }
+
+    private void recycleScratchPaint(Paint p) {
+        scratchPaint = p;
+    }
 
     public WordwrapLayout(@NonNull CodeEditor editor, @NonNull Content text, boolean antiWordBreaking, boolean supportRtlRow, @Nullable WordwrapLayout oldLayout, boolean clearCache) {
         super(editor, text);
@@ -204,11 +227,12 @@ public class WordwrapLayout extends AbstractLayout {
      */
     private List<RowRegion> breakLine(int line, ContentLine sequence, Paint paint) {
         Paint p = paint;
+        boolean borrowedPaint = false;
         if (p == null) {
-            p = new Paint(editor.isRenderFunctionCharacters());
-            p.set(editor.getTextPaint());
+            p = obtainScratchPaint();
+            borrowedPaint = true;
         }
-        var tr = new TextRow();
+        var tr = TextRowPool.obtain();
         var directions = text.getLineDirections(line);
         tr.set(sequence, 0, sequence.length(), sSpansForWordwrap, getInlayHints(line), directions, p, null, editor.getRenderer().createTextRowParams());
 
@@ -227,6 +251,10 @@ public class WordwrapLayout extends AbstractLayout {
         var results = new ArrayList<RowRegion>();
         for (var row : rows) {
             results.add(new RowRegion(line, row.startColumn, row.endColumn, row.inlayHints, row.rowWidth, isRtlBased));
+        }
+        TextRowPool.recycle(tr);
+        if (borrowedPaint) {
+            recycleScratchPaint(p);
         }
         return results;
     }
@@ -418,8 +446,9 @@ public class WordwrapLayout extends AbstractLayout {
         if (rowTable.isEmpty()) {
             int lineCount = text.getLineCount();
             int line = Math.min(lineCount - 1, Math.max((int) (offsetY / editor.getRowHeight()), 0));
-            var tr = editor.getRenderer().createTextRow(line);
+            var tr = obtainAndConfigureRow(line);
             var pos = tr.getElementPositionForCursorOffset(offsetX);
+            TextRowPool.recycle(tr);
             return new VisualLocation(line, pos.textOffset, pos.element, pos.isInElementBounds);
         }
         int row = (int) (offsetY / editor.getRowHeight());
@@ -429,8 +458,9 @@ public class WordwrapLayout extends AbstractLayout {
             offsetX -= miniGraphWidth;
         }
         offsetX -= region.getRenderTranslateX(width);
-        var tr = editor.getRenderer().createTextRow(row);
+        var tr = obtainAndConfigureRow(row);
         var pos = tr.getElementPositionForCursorOffset(offsetX);
+        TextRowPool.recycle(tr);
         return new VisualLocation(region.line, pos.textOffset, pos.element, pos.isInElementBounds);
     }
 
@@ -442,8 +472,9 @@ public class WordwrapLayout extends AbstractLayout {
         }
         if (rowTable.isEmpty()) {
             dest[0] = editor.getRowBottom(line);
-            var tr = editor.getRenderer().createTextRow(line);
+            var tr = obtainAndConfigureRow(line);
             dest[1] = tr.getCursorOffsetForIndex(column);
+            TextRowPool.recycle(tr);
             return dest;
         }
         int row = findRow(line);
@@ -463,8 +494,9 @@ public class WordwrapLayout extends AbstractLayout {
                 }
             }
             dest[0] = editor.getRowBottom(row);
-            var tr = editor.getRenderer().createTextRow(row);
+            var tr = obtainAndConfigureRow(row);
             dest[1] = tr.getCursorOffsetForIndex(column);
+            TextRowPool.recycle(tr);
             if (region.startColumn != 0) {
                 dest[1] += miniGraphWidth;
             }

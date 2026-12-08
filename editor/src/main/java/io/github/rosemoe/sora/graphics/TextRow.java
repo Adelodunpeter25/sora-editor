@@ -99,8 +99,17 @@ public class TextRow {
      */
     private final static int MAX_CONTEXT_LENGTH = 256;
 
+    /** Immutable empty span list used when no spans were supplied. */
+    private static final List<Span> EMPTY_SPANS = java.util.Collections.emptyList();
+    /** Immutable empty inlay hint list used when no hints were supplied. */
+    private static final List<InlayHint> EMPTY_INLAY_HINTS = java.util.Collections.emptyList();
+
     private final RectF tmpRect = new RectF();
     private final int[] tmpIndices = new int[4];
+    /** Reusable pointers object for top-level run iteration; nested iterations allocate their own. */
+    private final ListPointers reusablePointers = new ListPointers(0, 0);
+    /** Whether the current iteration may use the shared pointers object. */
+    private boolean reusePointers = true;
     private final Span tmpSpan = SpanFactory.obtainNoExt(0, 0);
     private ContentLine text;
     private Directions directions;
@@ -117,6 +126,25 @@ public class TextRow {
 
     public TextRow() {
 
+    }
+
+    /**
+     * Clear all references held by this row before it is borrowed from a pool.
+     * This prevents a pooled row from keeping large lines, spans or paints alive.
+     */
+    public void reset() {
+        text = null;
+        directions = null;
+        spans = null;
+        inlineElements = null;
+        params = null;
+        inlayHintRenderParams = null;
+        paint = null;
+        measureCache = null;
+        selectedStart = -1;
+        selectedEnd = -1;
+        activeIteratingContext = null;
+        activeRowElements = null;
     }
 
     public void set(@NonNull ContentLine text,
@@ -140,8 +168,8 @@ public class TextRow {
         this.text = text;
         textStart = start;
         textEnd = end;
-        this.spans = mergeComposingBackgrounds(spans, start, end, composingText, composingTextStartColumn);
-        this.inlineElements = inlineElements;
+        this.spans = spans == null ? EMPTY_SPANS : mergeComposingBackgrounds(spans, start, end, composingText, composingTextStartColumn);
+        this.inlineElements = inlineElements == null ? EMPTY_INLAY_HINTS : inlineElements;
         this.directions = directions;
         this.paint = paint;
         this.params = params;
@@ -319,6 +347,32 @@ public class TextRow {
      * @param reorderVisually {@code true} to reorder the elements visually. Otherwise, runs are consumed logically.
      */
     private void iterateRuns(RunElementsConsumer consumer, boolean reorderVisually) {
+        iterateRuns(consumer, reorderVisually, null);
+    }
+
+    private void iterateRuns(RunElementsConsumer consumer, boolean reorderVisually, IteratingContext callerContext) {
+        boolean topLevel = activeIteratingContext == null;
+        if (topLevel) {
+            activeIteratingContext = callerContext != null ? callerContext : reusableIteratingContext;
+        }
+        boolean previousReusePointers = reusePointers;
+        // Nested iterations (for example from inlay hint renderers) must not clobber the
+        // outer iteration's pointer state or its scratch list.
+        reusePointers = topLevel;
+        pushIterationScratch();
+        try {
+            iterateRunsInternal(consumer, reorderVisually);
+        } finally {
+            popIterationScratch();
+            reusePointers = previousReusePointers;
+            if (topLevel) {
+                activeIteratingContext.clear();
+                activeIteratingContext = null;
+            }
+        }
+    }
+
+    private void iterateRunsInternal(RunElementsConsumer consumer, boolean reorderVisually) {
         ListPointers pointers = null;
         // Generally, reordering is not required
         IDirections dirs = reorderVisually && text.mayNeedBidi() ? new VisualDirections(directions) : directions;
@@ -338,9 +392,9 @@ public class TextRow {
         }
         // handle trailing inline elements
         int currInlineIndex = pointers == null ? 0 : pointers.inlineElementIndex;
-        List<RowElement> trailingInlineRun = new ArrayList<>();
+        List<RowElement> trailingInlineRun = obtainRowElementList();
         while (currInlineIndex < inlineElements.size() && getExpectedInlayHintColumn(inlineElements.get(currInlineIndex)) == textEnd) {
-            var e = new RowElement();
+            var e = newRowElement();
             e.type = RowElementTypes.INLAY_HINT;
             e.displayColumnPosition = textEnd;
             e.inlayHint = inlineElements.get(currInlineIndex++);
@@ -353,6 +407,7 @@ public class TextRow {
             pointers.inlineElementIndex = currInlineIndex;
             consumer.accept(trailingInlineRun, false, pointers);
         }
+        recycleRowElementList(trailingInlineRun);
     }
 
     /**
@@ -371,6 +426,7 @@ public class TextRow {
      * Seek the start indices for {@code spans} and {@code inlineElements}
      */
     private ListPointers seekStartIndices(int segmentStart) {
+        ListPointers pointers = reusePointers ? reusablePointers : new ListPointers(0, 0);
         tmpSpan.setColumn(segmentStart);
         int spanIndex = Collections.binarySearch(spans, tmpSpan, SPAN_COMPARATOR);
         if (spanIndex < 0) {
@@ -387,20 +443,22 @@ public class TextRow {
         while (inlineIndex < inlineElements.size() && inlineElements.get(inlineIndex).getColumn() < segmentStart) {
             inlineIndex++;
         }
-        return new ListPointers(spanIndex, inlineIndex);
+        pointers.spanIndex = spanIndex;
+        pointers.inlineElementIndex = inlineIndex;
+        return pointers;
     }
 
     /**
      * Generate elements in a unidirectional run, and consume them.
      */
     private boolean generateAndConsumeSingleRun(int segmentStart, int segmentEnd, boolean isRtl, ListPointers pointers, RunElementsConsumer consumer) {
-        List<RowElement> runElements = new ArrayList<>();
+        List<RowElement> runElements = obtainRowElementList();
         int lastEndIndex = segmentStart;
         while (true) {
             if (pointers.inlineElementIndex < inlineElements.size() && inlineElements.get(pointers.inlineElementIndex).getColumn() < segmentEnd) {
                 var inlay = inlineElements.get(pointers.inlineElementIndex);
                 var position = getExpectedInlayHintColumn(inlay);
-                var element = new RowElement();
+                var element = newRowElement();
                 if (lastEndIndex == position) {
                     pointers.inlineElementIndex++;
                     element.type = RowElementTypes.INLAY_HINT;
@@ -416,7 +474,7 @@ public class TextRow {
                 }
                 runElements.add(element);
             } else if (lastEndIndex < segmentEnd) {
-                var element = new RowElement();
+                var element = newRowElement();
                 element.type = RowElementTypes.TEXT;
                 element.startColumn = lastEndIndex;
                 element.endColumn = segmentEnd;
@@ -428,6 +486,7 @@ public class TextRow {
             }
         }
         boolean result = consumer.accept(runElements, isRtl, pointers);
+        recycleRowElementList(runElements);
         int spansSize = spans.size();
         while (pointers.spanIndex + 1 < spansSize && spans.get(pointers.spanIndex + 1).getColumn() <= segmentEnd) {
             pointers.spanIndex++;
@@ -567,9 +626,17 @@ public class TextRow {
         return rows;
     }
 
-    /**
-     * The context for iterating in run elements.
-     */
+    /** Context used by the currently in-progress run iteration, if any. */
+    private IteratingContext activeIteratingContext;
+    /** Reusable context for the common (non-nested) iteration case. */
+    private final IteratingContext reusableIteratingContext = new IteratingContext();
+    /** Scratch list for run elements; reused by all iterations on this row. */
+    private List<RowElement> activeRowElements;
+    /** Reusable row elements kept in parallel with the scratch list. */
+    private final List<RowElement> rowElementSpare = new ArrayList<>(16);
+    /** Stack of scratch lists, used when iterations nest. */
+    private final List<List<RowElement>> rowElementStack = new ArrayList<>(4);
+
     private static class IteratingContext {
         /* for paint style update (avoid redundant style update native calls) */
         public long lastStyle = -1;
@@ -595,6 +662,75 @@ public class TextRow {
         public Span currentSpan;
         /* for measure cache */
         public TextAdvancesCache advances;
+
+        void clear() {
+            lastStyle = -1;
+            minOffset = 0f;
+            maxOffset = Float.MAX_VALUE;
+            targetCharOffset = -1;
+            resultOffset = 0f;
+            targetHorizontalOffset = -1f;
+            resultCharOffset = -1;
+            resultElement = null;
+            isInElementBounds = false;
+            startCharOffset = 0;
+            endCharOffset = 0;
+            regionBuffer = null;
+            autoClip = false;
+            drawTextConsumer = null;
+            currentSpan = null;
+            advances = null;
+        }
+    }
+
+    /**
+     * Prepare scratch state for a (possibly nested) run iteration. Nested iterations push the
+     * current scratch list aside so their elements do not clobber the outer iteration.
+     */
+    private void pushIterationScratch() {
+        if (activeRowElements != null) {
+            rowElementStack.add(activeRowElements);
+            activeRowElements = null;
+        }
+    }
+
+    private void popIterationScratch() {
+        int last = rowElementStack.size() - 1;
+        if (last >= 0) {
+            activeRowElements = rowElementStack.remove(last);
+        }
+    }
+
+    /** Obtain a scratch list for generated run elements. */
+    private List<RowElement> obtainRowElementList() {
+        List<RowElement> list = activeRowElements;
+        if (list == null) {
+            list = new ArrayList<>(8);
+        } else {
+            activeRowElements = null;
+            for (int i = 0; i < list.size() && rowElementSpare.size() < 16; i++) {
+                rowElementSpare.add(list.get(i));
+            }
+            list.clear();
+        }
+        return list;
+    }
+
+    /** Get a reusable RowElement object, or allocate a new one if the spare list is empty. */
+    private RowElement newRowElement() {
+        int last = rowElementSpare.size() - 1;
+        return last >= 0 ? rowElementSpare.remove(last) : new RowElement();
+    }
+
+    /** Return a scratch list, keeping at most one for reuse. */
+    private void recycleRowElementList(List<RowElement> list) {
+        for (int i = 0; i < list.size() && rowElementSpare.size() < 16; i++) {
+            rowElementSpare.add(list.get(i));
+        }
+        list.clear();
+        if (activeRowElements == null) {
+            activeRowElements = list;
+        }
     }
 
     /**
@@ -1176,7 +1312,7 @@ public class TextRow {
 
         }
         var handler = new DrawHandler();
-        iterateRuns(handler, true);
+        iterateRuns(handler, true, ctx);
         return IntPair.packIntFloat(handler.isExhausted ? 1 : 0, handler.horizontalOffset);
     }
 
@@ -1199,7 +1335,7 @@ public class TextRow {
 
         }
         var handler = new CursorOffsetHandler();
-        iterateRuns(handler, true);
+        iterateRuns(handler, true, ctx);
         return ctx.resultOffset;
     }
 
@@ -1211,7 +1347,7 @@ public class TextRow {
         var ctx = new IteratingContext();
         ctx.targetHorizontalOffset = offset;
         ctx.maxOffset = offset;
-        iterateRuns(new MaxOffsetIterationConsumer(ctx), true);
+        iterateRuns(new MaxOffsetIterationConsumer(ctx), true, ctx);
         var charOffset = ctx.resultCharOffset == -1 ? textStart : ctx.resultCharOffset;
         return new ElementPosition(ctx.resultElement, ctx.isInElementBounds, charOffset);
     }
@@ -1229,7 +1365,7 @@ public class TextRow {
         ctx.startCharOffset = start;
         ctx.endCharOffset = end;
         ctx.regionBuffer = new RegionBuffer(ctx, handler, allowLeadingBackground, allowTrailingBackground);
-        iterateRuns(new MaxOffsetIterationConsumer(ctx), true);
+        iterateRuns(new MaxOffsetIterationConsumer(ctx), true, ctx);
         ctx.regionBuffer.commitCurrentIfPresent();
     }
 
@@ -1252,7 +1388,7 @@ public class TextRow {
         ctx.maxOffset = maxHorizontalOffset;
         ctx.autoClip = autoClip;
         ctx.drawTextConsumer = consumer;
-        iterateRuns(new MaxOffsetIterationConsumer(ctx, canvas), true);
+        iterateRuns(new MaxOffsetIterationConsumer(ctx, canvas), true, ctx);
     }
 
     /**
@@ -1261,7 +1397,7 @@ public class TextRow {
     public float computeRowWidth() {
         var ctx = new IteratingContext();
         var handler = new MaxOffsetIterationConsumer(ctx);
-        iterateRuns(handler, true);
+        iterateRuns(handler, true, ctx);
         return handler.horizontalOffset;
     }
 
@@ -1283,7 +1419,7 @@ public class TextRow {
     public void buildMeasureCacheStep(@NonNull TextAdvancesCache cache) {
         var ctx = new IteratingContext();
         ctx.advances = cache;
-        iterateRuns(new MaxOffsetIterationConsumer(ctx), true);
+        iterateRuns(new MaxOffsetIterationConsumer(ctx), true, ctx);
     }
 
     /**

@@ -293,6 +293,7 @@ public abstract class AsyncIncrementalAnalyzeManager<S, T> extends BaseAnalyzeMa
         private class ReaderImpl implements Spans.Reader {
 
             private Line line;
+            private int cachedLine = -1;
 
             public void moveToLine(int line) {
                 if (line < 0 || line >= lines.size()) {
@@ -340,7 +341,10 @@ public abstract class AsyncIncrementalAnalyzeManager<S, T> extends BaseAnalyzeMa
 
             @Override
             public List<Span> getSpansOnLine(int line) {
-                var spans = new ArrayList<Span>();
+                if (this.line != null && line == cachedLine) {
+                    return Collections.unmodifiableList(this.line.spans);
+                }
+                List<Span> spans = new ArrayList<Span>();
                 var locked = false;
                 try {
                     locked = lock.tryLock(1, TimeUnit.MILLISECONDS);
@@ -358,6 +362,7 @@ public abstract class AsyncIncrementalAnalyzeManager<S, T> extends BaseAnalyzeMa
                     }
                     if (obj != null && obj.lock.tryLock()) {
                         try {
+                            cachedLine = line;
                             return Collections.unmodifiableList(obj.spans);
                         } finally {
                             obj.lock.unlock();
@@ -368,7 +373,8 @@ public abstract class AsyncIncrementalAnalyzeManager<S, T> extends BaseAnalyzeMa
                 } else {
                     spans.add(getSpanAt(0));
                 }
-                return spans;
+                cachedLine = line;
+                return Collections.unmodifiableList(spans);
             }
         }
 

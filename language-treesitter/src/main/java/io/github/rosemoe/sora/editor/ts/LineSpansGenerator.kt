@@ -226,16 +226,29 @@ class LineSpansGenerator(
 
         override fun getSpanAt(index: Int) = spans[index]
 
+        private var cachedList: MutableList<Span>? = null
+        private var cachedLine = -1
+
         override fun getSpansOnLine(line: Int): MutableList<Span> {
+            val reused = cachedList
+            if (reused != null && cachedLine == line) {
+                return reused
+            }
             val cached = queryCache(line)
             if (cached != null) {
-                return cached.toMutableList()
+                val copy = cached.toMutableList()
+                cachedList = copy
+                cachedLine = line
+                return copy
             }
             val start = content.indexer.getCharPosition(line, 0).index
             val end = start + content.getColumnCount(line)
             val captured = captureRegion(start, end)
             pushCache(line, captured)
-            return captured.toMutableList()
+            val copy = captured.toMutableList()
+            cachedList = copy
+            cachedLine = line
+            return copy
         }
 
     }

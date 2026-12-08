@@ -90,15 +90,29 @@ class RenderNodeHolder(private val editor: CodeEditor) {
     }
 
     fun keepCurrentInDisplay(start: Int, end: Int, stuckLines: List<CodeBlock>?) {
-        val stuckLineNumbers =
-            if (stuckLines.isNullOrEmpty()) emptySet() else stuckLines.map { it.startLine }.toSet()
-        val itr = cache.iterator()
-        while (itr.hasNext()) {
-            val node = itr.next()
-            if (node.line !in start..end && !stuckLineNumbers.contains(node.line)) {
-                itr.remove()
-                node.renderNode.discardDisplayList()
-                pool.push(node)
+        if (stuckLines.isNullOrEmpty()) {
+            // Fast path: avoid allocating a HashSet from stuckLines.map().toSet() when there
+            // are no stuck code blocks (the common case).
+            val itr = cache.iterator()
+            while (itr.hasNext()) {
+                val node = itr.next()
+                if (node.line !in start..end) {
+                    itr.remove()
+                    node.renderNode.discardDisplayList()
+                    pool.push(node)
+                }
+            }
+        } else {
+            // Only build the set when there actually are stuck lines.
+            val stuckSet = stuckLines.map { it.startLine }.toSet()
+            val itr = cache.iterator()
+            while (itr.hasNext()) {
+                val node = itr.next()
+                if (node.line !in start..end && !stuckSet.contains(node.line)) {
+                    itr.remove()
+                    node.renderNode.discardDisplayList()
+                    pool.push(node)
+                }
             }
         }
     }
