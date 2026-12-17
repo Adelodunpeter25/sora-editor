@@ -191,7 +191,8 @@ public class EditorRenderer {
 
     public void draw(@NonNull Canvas canvas) {
         int saveCount = canvas.save();
-        canvas.translate(editor.getOffsetX(), editor.getOffsetY());
+        // cancel the View scroll applied by View.draw(); the view scroll is the raw scroller Y
+        canvas.translate(editor.getOffsetX(), editor.getScroller().getCurrY());
         renderingFlag = true;
         try {
             drawView(canvas);
