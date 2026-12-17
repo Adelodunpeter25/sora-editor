@@ -983,7 +983,7 @@ public class EditorRenderer {
         float left = Math.max(0f, offsetX);
         tmpRect.bottom = editor.getHeight();
         tmpRect.top = 0;
-        int offY = editor.getOffsetY();
+        int offY = editor.getScroller().getCurrY();
         if (offY < 0) {
             tmpRect.bottom = tmpRect.bottom - offY;
             tmpRect.top = tmpRect.top - offY;
@@ -1009,7 +1009,7 @@ public class EditorRenderer {
         float left = Math.max(0f, offsetX);
         tmpRect.bottom = editor.getHeight();
         tmpRect.top = 0;
-        int offY = editor.getOffsetY();
+        int offY = editor.getScroller().getCurrY();
         if (offY < 0) {
             tmpRect.bottom = tmpRect.bottom - offY;
             tmpRect.top = tmpRect.top - offY;
@@ -2215,9 +2215,11 @@ public class EditorRenderer {
 
     private void getVerticalScrollBarRect(RectF rect, float width) {
         int height = editor.getHeight();
-        float all = editor.getScrollMaxY() + height;
-        float length = Math.max(height / all * height, editor.getDpUnit() * RenderingConstants.SCROLLBAR_LENGTH_MIN_DIP);
-        float topY = editor.getOffsetY() * 1.0f / editor.getScrollMaxY() * (height - length);
+        int padTop = editor.getContentPaddingTop();
+        int trackHeight = Math.max(1, height - padTop - editor.getContentPaddingBottom());
+        float all = editor.getScrollMaxY() + trackHeight;
+        float length = Math.max(trackHeight / all * trackHeight, editor.getDpUnit() * RenderingConstants.SCROLLBAR_LENGTH_MIN_DIP);
+        float topY = padTop + editor.getScroller().getCurrY() * 1.0f / editor.getScrollMaxY() * (trackHeight - length);
         rect.right = editor.getWidth();
         rect.left = editor.getWidth() - width;
         rect.top = topY;

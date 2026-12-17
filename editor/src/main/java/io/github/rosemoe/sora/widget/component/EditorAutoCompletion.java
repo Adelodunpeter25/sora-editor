@@ -275,7 +275,7 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
                 panelY -= rowHeight;
                 offset += rowHeight;
             }
-            editor.getScroller().startScroll(editor.getOffsetX(), editor.getOffsetY(), 0, (int) offset, 0);
+            editor.getScroller().startScroll(editor.getOffsetX(), editor.getScroller().getCurrY(), 0, (int) offset, 0);
         }
         int width;
         if ((editor.getWidth() < 500 * dp && completionWndPosMode == WINDOW_POS_MODE_AUTO) || completionWndPosMode == WINDOW_POS_MODE_FULL_WIDTH_ALWAYS) {

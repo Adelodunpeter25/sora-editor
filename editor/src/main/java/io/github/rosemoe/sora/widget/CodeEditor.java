@@ -304,6 +304,8 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
     private float lineSpacingAdd = 0f;
     private float lineNumberMarginLeft;
     private float verticalExtraSpaceFactor = 0.5f;
+    private int contentPaddingTop = 0;
+    private int contentPaddingBottom = 0;
     private boolean waitForNextChange;
     private boolean scalable;
     private boolean editable;
@@ -2266,20 +2268,22 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
         // y offset is the bottom of row
         float yOffset = layoutOffset[0];
 
-        float currFinalY = scroller.isFinished() ? getOffsetY() : scroller.getFinalY();
+        float currFinalY = (scroller.isFinished() ? scroller.getCurrY() : scroller.getFinalY()) - contentPaddingTop;
         float currFinalX = scroller.isFinished() ? getOffsetX() : scroller.getFinalX();
         float targetY = currFinalY;
         float targetX = currFinalX;
 
         int topLines = props.stickyScroll ? props.stickyScrollMaxLines : 2;
-        if (yOffset - getRowHeight() * topLines < currFinalY) {
+        if (yOffset - getRowHeight() * topLines < currFinalY + contentPaddingTop) {
             // top may be invisible
-            targetY = yOffset - getRowHeight() * topLines;
+            targetY = yOffset - getRowHeight() * topLines - contentPaddingTop;
         }
-        if (yOffset > getHeight() + currFinalY) {
+        if (yOffset > getHeight() - contentPaddingBottom + currFinalY) {
             // bottom invisible
-            targetY = yOffset - getHeight() + getRowHeight() * 1f;
+            targetY = yOffset - getHeight() + contentPaddingBottom + getRowHeight() * 1f;
         }
+        // convert to raw scroller coordinates
+        targetY += contentPaddingTop;
         float charWidth = column == 0 ? 0 : getTextPaint().measureText("a");
         if (xOffset < currFinalX + (pinLineNumber ? measureTextRegionOffset() : 0)) {
             float backupX = targetX;
@@ -2296,7 +2300,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
         targetX = Math.max(0, Math.min(getScrollMaxX(), targetX));
         targetY = Math.max(0, Math.min(getScrollMaxY(), targetY));
 
-        if (Floats.withinDelta(targetX, getOffsetX(), 1f) && Floats.withinDelta(targetY, getOffsetY(), 1f)) {
+        if (Floats.withinDelta(targetX, getOffsetX(), 1f) && Floats.withinDelta(targetY, getRawScrollY(), 1f)) {
             invalidate();
             return;
         }
@@ -2429,7 +2433,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
      */
     public int getScrollMaxY() {
         var params = getLayoutParams();
-        return Math.max(0, layout.getLayoutHeight() - (int) (params == null || params.height == ViewGroup.LayoutParams.WRAP_CONTENT ? getHeight() : getHeight() * (1 - verticalExtraSpaceFactor)));
+        return Math.max(0, layout.getLayoutHeight() + contentPaddingTop + contentPaddingBottom - (int) (params == null || params.height == ViewGroup.LayoutParams.WRAP_CONTENT ? getHeight() : getHeight() * (1 - verticalExtraSpaceFactor)));
     }
 
     /**
@@ -3280,6 +3284,48 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
      * @return scroll y
      */
     public int getOffsetY() {
+        return touchHandler.getScroller().getCurrY() - contentPaddingTop;
+    }
+
+    /**
+     * Set vertical content padding in pixels. The padding insets the scrollable text area but
+     * not the view bounds: the first line rests at the top inset when scrolled to top, the last
+     * line can scroll up to the bottom inset, and text still draws (and scrolls) across the
+     * whole view, visible under the inset areas. Default is 0 for both.
+     * Note that {@link #getOffsetY()} is in layout coordinates, so it equals
+     * {@code -top} when scrolled to the top.
+     *
+     * @param top    top inset in px
+     * @param bottom bottom inset in px
+     */
+    public void setContentPadding(int top, int bottom) {
+        top = Math.max(0, top);
+        bottom = Math.max(0, bottom);
+        if (top == contentPaddingTop && bottom == contentPaddingBottom) {
+            return;
+        }
+        int rawY = touchHandler.getScroller().getCurrY();
+        boolean atTop = rawY <= 0;
+        contentPaddingTop = top;
+        contentPaddingBottom = bottom;
+        if (layout != null) {
+            touchHandler.scrollBy(0, atTop ? -rawY : 0);
+        }
+        invalidate();
+    }
+
+    /** @return top content padding in px */
+    public int getContentPaddingTop() {
+        return contentPaddingTop;
+    }
+
+    /** @return bottom content padding in px */
+    public int getContentPaddingBottom() {
+        return contentPaddingBottom;
+    }
+
+    /** Raw scroller Y, in range [0, {@link #getScrollMaxY()}] */
+    int getRawScrollY() {
         return touchHandler.getScroller().getCurrY();
     }
 
@@ -3295,7 +3341,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
                 int column = IntPair.getSecond(touchHandler.memoryPosition);
                 // Compute new scroll position
                 var row = ((WordwrapLayout) layout).findRow(line, column);
-                var afterScrollY = row * getRowHeight() - touchHandler.focusY;
+                var afterScrollY = row * getRowHeight() - touchHandler.focusY + contentPaddingTop;
                 var scroller = touchHandler.getScroller();
                 dispatchEvent(new ScrollEvent(this, scroller.getCurrX(),
                         scroller.getCurrY(), 0, (int) afterScrollY, ScrollEvent.CAUSE_SCALE_TEXT));
@@ -4867,7 +4913,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
             final int scrollRange = getScrollMaxY();
             if (scrollRange > 0) {
                 info.setScrollable(true);
-                var scrollY = getOffsetY();
+                var scrollY = getRawScrollY();
                 if (scrollY > 0) {
                     info.addAction(
                             AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
@@ -5220,7 +5266,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
         if (layout == null || (isWordwrap() && w != oldWidth)) {
             createLayout();
         } else {
-            touchHandler.scrollBy(getOffsetX() > getScrollMaxX() ? getScrollMaxX() - getOffsetX() : 0, getOffsetY() > getScrollMaxY() ? getScrollMaxY() - getOffsetY() : 0);
+            touchHandler.scrollBy(getOffsetX() > getScrollMaxX() ? getScrollMaxX() - getOffsetX() : 0, getRawScrollY() > getScrollMaxY() ? getScrollMaxY() - getRawScrollY() : 0);
         }
         verticalAbsorb = false;
         horizontalAbsorb = false;
@@ -5305,7 +5351,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
 
     @Override
     protected int computeVerticalScrollOffset() {
-        return Math.max(0, Math.min(getScrollMaxY(), getOffsetY()));
+        return Math.max(0, Math.min(getScrollMaxY(), getRawScrollY()));
     }
 
     @Override
@@ -5493,7 +5539,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
             int line = cursor.getLeftLine();
             int column = cursor.getLeftColumn();
             int x = getOffsetX();
-            int y = getOffsetY();
+            int y = getRawScrollY();
             var string = (applyContent instanceof Content) ? ((Content) applyContent).toStringBuilder() : applyContent;
             text.beginBatchEdit();
             text.delete(0, 0, text.getLineCount() - 1,

@@ -483,7 +483,7 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
                     float movedDis = e.getY() - thumbDownY;
                     thumbDownY = e.getY();
                     float all = editor.getScrollMaxY();
-                    float dy = movedDis / (editor.getHeight() - editor.getRenderer().getVerticalScrollBarRect().height()) * all;
+                    float dy = movedDis / (editor.getHeight() - editor.getContentPaddingTop() - editor.getContentPaddingBottom() - editor.getRenderer().getVerticalScrollBarRect().height()) * all;
                     scrollBy(0, dy);
                     return true;
                 }
@@ -1099,7 +1099,7 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
             int originHeight = editor.getRowHeight();
             editor.setTextSizePxDirect(newSize);
             float heightFactor = editor.getRowHeight() * 1f / originHeight;
-            float afterScrollY = (scroller.getCurrY() + focusY) * heightFactor - focusY;
+            float afterScrollY = (editor.getOffsetY() + focusY) * heightFactor - focusY + editor.getContentPaddingTop();
             float afterScrollX = (scroller.getCurrX() + focusX) * detector.getScaleFactor() - focusX;
             afterScrollX = Math.max(0, Math.min(afterScrollX, editor.getScrollMaxX()));
             afterScrollY = Math.max(0, Math.min(afterScrollY, editor.getScrollMaxY()));
@@ -1219,7 +1219,7 @@ public final class EditorTouchEventHandler implements GestureDetector.OnGestureL
             };
             var anotherDesc = type == LEFT ? editor.getRightHandleDescriptor() : editor.getLeftHandleDescriptor();
             float targetX = scroller.getCurrX() + e.getX() + (descriptor.alignment != SelectionHandleStyle.ALIGN_CENTER ? descriptor.position.width() : 0) * (descriptor.alignment == SelectionHandleStyle.ALIGN_LEFT ? 1 : -1);
-            float targetY = scroller.getCurrY() + e.getY() - descriptor.position.height();
+            float targetY = editor.getOffsetY() + e.getY() - descriptor.position.height();
             int line = IntPair.getFirst(editor.getPointPosition(0, targetY));
             if (line >= 0 && line < editor.getLineCount()) {
                 int column = IntPair.getSecond(editor.getPointPosition(targetX, targetY));
