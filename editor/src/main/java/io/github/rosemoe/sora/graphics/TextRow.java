@@ -366,7 +366,10 @@ public class TextRow {
             popIterationScratch();
             reusePointers = previousReusePointers;
             if (topLevel) {
-                activeIteratingContext.clear();
+                // Only reset the shared scratch context; caller-supplied contexts are read after this returns
+                if (callerContext == null) {
+                    activeIteratingContext.clear();
+                }
                 activeIteratingContext = null;
             }
         }
