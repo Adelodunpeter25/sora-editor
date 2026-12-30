@@ -356,6 +356,9 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
     private FormatterProvider formatterProvider;
     private DiagnosticIndicatorStyle diagnosticStyle = DiagnosticIndicatorStyle.WAVY_LINE;
     private long lastMakeVisible = 0;
+    // Position requested before the editor had a real height (getHeight() == 0), to be made
+    // visible once laid out. Encoded as IntPair of (line, column); < 0 when none is pending.
+    private long pendingVisiblePosition = -1;
     private EditorAutoCompletion completionWindow;
     private EditorTouchEventHandler touchHandler;
     private Paint.Align lineNumberAlign;
@@ -2261,6 +2264,17 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
      * @param noAnimation true if no animation should be applied
      */
     public void ensurePositionVisible(int line, int column, boolean noAnimation) {
+        if (getHeight() == 0) {
+            // No real viewport yet (e.g. hosts call jumpToLine/setSelection from a posted
+            // runnable right after setText, before first layout). With a zero-height
+            // viewport the computation below would place the bottom of the target row at
+            // the very top (targetY = yOffset + one row), and nothing re-applies it after
+            // layout, so the viewer stays at the top. Defer instead: remember the request
+            // and apply it from onSizeChanged once the height is known.
+            pendingVisiblePosition = IntPair.pack(line, column);
+            invalidate();
+            return;
+        }
         var scroller = getScroller();
         float[] layoutOffset = layout.getCharLayoutOffset(line, column);
         // x offset is the left of character
@@ -4100,6 +4114,7 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
         cursor = this.text.getCursor();
         selectionAnchor = cursor.right();
         touchHandler.reset();
+        pendingVisiblePosition = -1;
         this.text.addContentListener(this);
         this.text.setUndoEnabled(undoEnabled);
         this.text.setBidiEnabled(true);
@@ -5273,6 +5288,27 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
         if (oldHeight > h && props.adjustToSelectionOnResize) {
             ensureSelectionVisible();
         }
+        if (h > 0) {
+            applyPendingVisiblePosition();
+        }
+    }
+
+    /**
+     * Apply a visibility request deferred because the editor had no height yet
+     * (see {@link #ensurePositionVisible(int, int, boolean)}). Runs without animation
+     * so a programmatic jump lands directly instead of animating against a stale
+     * pre-layout scroll position. The request is cleared before applying so a
+     * re-entrant call cannot loop.
+     */
+    private void applyPendingVisiblePosition() {
+        long pending = pendingVisiblePosition;
+        if (pending < 0) {
+            return;
+        }
+        pendingVisiblePosition = -1;
+        int line = Math.max(0, Math.min(IntPair.getFirst(pending), getLineCount() - 1));
+        int column = Math.max(0, Math.min(IntPair.getSecond(pending), text.getColumnCount(line)));
+        ensurePositionVisible(line, column, true);
     }
 
     @Override
